@@ -57,8 +57,12 @@ fn noise2(p: vec2f) -> f32 {
                mix(hash2(i.x, i.y + 1.0), hash2(i.x + 1.0, i.y + 1.0), f.x), f.y);
 }
 
-// Every lantern at `w`. `smear` stretches them for their reflections.
-fn lanterns(w: vec2f, smear: f32, behind: vec3f) -> vec3f {
+// How long, in seconds, the lanterns take to lift off one after another at the start.
+const LAUNCH = 45.0;
+
+// Every lantern, drawn at `p`. They float on the lake at first and set off in random order. With
+// `mirror`, `p` is a point of the water, and this gives what is reflected there.
+fn lanterns(p: vec2f, mirror: bool, behind: vec3f) -> vec3f {
     let aspect = u.res.x / u.res.y;
     let t = u.time;
     var col = behind;
@@ -67,14 +71,30 @@ fn lanterns(w: vec2f, smear: f32, behind: vec3f) -> vec3f {
         let near = pow(i / u.lanterns, 2.2);
         let h = hash(i * 13.7 + u.world);
         let size = 0.0055 + 0.034 * near;
-        let climb = t * u.pace * (0.0065 + 0.013 * near) / 2.0 + h;
+        // The nearer ones float lower down the lake.
+        let water = SHORE - 0.20 * near;
+        var w = p;
+        var smear = 1.0;
+        if (mirror) {
+            if (p.y > water) {
+                continue;
+            }
+            smear = 1.8 + (water - p.y) * 5.0;
+            w = vec2f(p.x, 2.0 * water - p.y);
+        }
+        // Each waits its own time before the first lift off.
+        let wait = 3.0 + (LAUNCH - 3.0) * hash(i * 7.31 + u.world + 101.0);
+        let climb = max(t - wait, 0.0) * u.pace * (0.0065 + 0.013 * near) / 2.0;
         let life = fract(climb);
+        let first = climb < 1.0;
         let again = floor(climb) * 47.0 + i;
-        let age = life * 2.0;
+        // Slowly at first, as the lantern leaves the water.
+        let age = life * 2.0 * mix(0.25, 1.0, smoothstep(0.0, 0.1, life));
+        let bob = 0.25 * size * sin(t * 1.3 + h * 30.0) * (1.0 - smoothstep(0.0, 0.05, life));
         // They set off from along the far shore and lean with the breeze.
         let x = (hash(again * 3.1 + u.world) - 0.5) * aspect * 0.95
               + age * (0.07 + 0.06 * sin(again)) * u.breeze + 0.018 * sin(t * 0.23 + h * 40.0);
-        let at = vec2f(x, SHORE + 0.02 + age);
+        let at = vec2f(x, water + size + age + bob);
         var q = w - at;
         q.y /= smear;
         if (abs(q.x) > size * 7.0 || abs(q.y) > size * 7.0) {
@@ -85,7 +105,7 @@ fn lanterns(w: vec2f, smear: f32, behind: vec3f) -> vec3f {
         let e = q / size;
         let px = u.scale / (u.res.y * size);
         let flame = 0.86 + 0.18 * noise(t * 5.0 + i * 9.0);
-        let born = smoothstep(0.0, 0.025, life) * smoothstep(1.0, 0.93, life);
+        let born = select(smoothstep(0.0, 0.025, life), 1.0, first) * smoothstep(1.0, 0.93, life);
 
         col += vec3f(1.0, 0.42, 0.09) * (0.20 * exp(-length(e) * 0.95)) * flame * born * (0.35 + 0.65 * near);
 
@@ -140,7 +160,7 @@ fn scene(p: vec2f) -> vec3f {
         if (w.y - SHORE < hills(w.x)) {
             col = vec3f(0.008, 0.012, 0.022);
         }
-        return lanterns(w, 1.0, col);
+        return lanterns(w, false, col);
     }
 
     // The lake: the same scene upside down, broken into ripples.
@@ -150,13 +170,16 @@ fn scene(p: vec2f) -> vec3f {
     let fine = noise2(q * vec2f(3.5, 2.2) - vec2f(t * 0.25, t * 0.75)) - 0.5;
     let bend = (wave + 0.5 * fine) * (0.003 + depth * 0.09);
     let m = vec2f(w.x + bend * 0.5, SHORE + depth + bend);
+    let ripple = vec2f(w.x + bend * 0.5, w.y - bend);
     var col = sky(m);
     if (m.y - SHORE < hills(m.x)) {
         col = vec3f(0.006, 0.010, 0.018);
     }
     col = col * 0.55 + vec3f(0.003, 0.008, 0.016);
-    let lit = lanterns(m, 1.8 + depth * 5.0, vec3f(0.0));
-    return col + lit * (0.55 - depth * 0.6) * (0.85 + fine * 0.9);
+    let lit = lanterns(ripple, true, vec3f(0.0));
+    col += lit * (0.55 - depth * 0.6) * (0.85 + fine * 0.9);
+    // The ones floating on the water itself.
+    return lanterns(w, false, col);
 }
 
 // p: y runs 0 (bottom) to 1 (top), x runs 0 to the aspect ratio.

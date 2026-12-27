@@ -228,8 +228,9 @@ impl Scene {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.group, &[]);
-            // Once dark, the cleared black frame is all that is needed.
-            if brightness > 0.0 {
+            // Once dark, or on any monitor but the main one, the cleared black frame is all that is
+            // needed.
+            if brightness > 0.0 && self.place == Place::MAIN {
                 pass.draw(0..3, 0..1);
             }
         }
@@ -247,6 +248,35 @@ mod tests {
         assert_eq!(Place::of(main, main), Place::MAIN);
         let above = Place::of(main, [0, -1440, 3440, 0]);
         assert_eq!((above.offset, above.scale), ([0.0, 1.0], 1.0));
+    }
+
+    #[test]
+    fn the_shader_builds_and_draws() {
+        // Skipped where there is no graphics adapter.
+        let Ok(gpu) = Gpu::new() else { return };
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut scene = Scene::new(&gpu, &Options::default(), format, 1.78, 7, Place::MAIN);
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 64,
+                height: 36,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = texture.create_view(&Default::default());
+        scene.draw(&gpu, &view, (64, 36), 1.0, 1.0);
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        assert_eq!(gpu.check(), Ok(()));
     }
 
     #[test]
